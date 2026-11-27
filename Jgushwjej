@@ -1,0 +1,387 @@
+local function G(n) return game:GetService(n) end
+local Players, RS, UIS, Lighting, StarterGui = G("Players"), G("RunService"), G("UserInputService"), G("Lighting"), G("StarterGui")
+local TS, Http, VU, CoreGui = G("TeleportService"), G("HttpService"), G("VirtualUser"), G("CoreGui")
+local lp = Players.LocalPlayer
+
+local CFG = {
+    KEYWORDS = { "boxten" }, IGNORAR = { "kill", "lava", "spawn" }, TOTAL = 0, MAX_HL = 30,
+    SCAN = 15, DELAY = 0.6, TENTATIVAS = 3, TP_FALLBACK = true, VOLTAR = true,
+    DIST_VALOR = 25, DIST_REMOCAO = 80, SPEED = 40, JUMP = 80, FLY = 60,
+    TECLA_MENU = Enum.KeyCode.RightShift, TECLA_TP = Enum.KeyCode.T, COR = Color3.fromRGB(255, 170, 40),
+}
+local T = { esp = true, auto = false, notif = true, speed = false, jump = false, pulo = false,
+    noclip = false, fly = false, afk = true, bright = false, neblina = false }
+local F = { click = fireclickdetector, prompt = fireproximityprompt, touch = firetouchinterest,
+    req = (syn and syn.request) or http_request or request }
+local S = { vivo = true, itens = {}, rej = {}, vig = {}, ordem = {}, col = 0, ult = 0, nnot = 0, primeiro = true, completo = false }
+local con, ui = {}, {}
+local PAI = CoreGui
+pcall(function() if gethui then PAI = gethui() end end)
+for _, nome in ipairs({ "FTB_Menu", "FTB_Contador" }) do
+    local velho = PAI:FindFirstChild(nome)
+    if velho then velho:Destroy() end
+end
+
+local function criar(c, p, pai) local o = Instance.new(c) for k, v in pairs(p) do o[k] = v end o.Parent = pai return o end
+local function ligar(s, fn) local c = s:Connect(fn) con[#con + 1] = c return c end
+local function notificar(t, x) pcall(function() StarterGui:SetCore("SendNotification", { Title = t, Text = x, Duration = 3 }) end) end
+local function raiz() local c = lp.Character return c and c:FindFirstChild("HumanoidRootPart") end
+local function hum() local c = lp.Character return c and c:FindFirstChildOfClass("Humanoid") end
+local function nomeBate(inst, lista, niv)
+    local x = inst
+    for _ = 0, niv do
+        if not x or x == workspace then return false end
+        local n = x.Name:lower()
+        for _, w in ipairs(lista) do if n:find(w, 1, true) then return true end end
+        x = x.Parent
+    end
+    return false
+end
+local function ehInter(d) return d:IsA("ClickDetector") or d:IsA("ProximityPrompt") or d:IsA("TouchTransmitter") end
+local function parteDe(d)
+    local p = d.Parent
+    if p and p:IsA("Attachment") then p = p.Parent end
+    if p and not p:IsA("BasePart") then p = p:FindFirstChildWhichIsA("BasePart", true) end
+    return p
+end
+local function deJog(i) local m = i:IsA("Model") and i or i:FindFirstAncestorOfClass("Model") return m ~= nil and Players:GetPlayerFromCharacter(m) ~= nil end
+
+local function atualizarContador()
+    local falta = CFG.TOTAL - S.col
+    if CFG.TOTAL <= 0 then falta = 0 for _, it in pairs(S.itens) do if not it.col then falta += 1 end end end
+    falta = math.max(falta, 0)
+    local txt = ("Coletados %d / %d  |  Faltam %d"):format(S.col, S.col + falta, falta)
+    if S.col > 0 and falta == 0 and not S.primeiro then
+        txt = txt .. "  - COMPLETO!"
+        if not S.completo then S.completo = true notificar("Completo!", "Todos os Boxtens coletados.") end
+    end
+    if ui.cont then ui.cont.Text = txt end
+end
+
+local function descartar(it)
+    if it.g then it.g:Destroy() it.g = nil end
+    if it.hl then it.hl:Destroy() it.hl = nil end
+    S.itens[it.d] = nil
+end
+local function marcar(it)
+    if it.col then return end
+    it.col = true descartar(it) S.rej[it.d] = true S.col += 1 S.ult = os.clock() atualizarContador()
+end
+local function sumiu(it)
+    if not it.d or not it.d.Parent or not it.p or not it.p.Parent then return true end
+    if it.d:IsA("ProximityPrompt") and not it.d.Enabled then return true end
+    return it.t0 < 0.9 and it.p.Transparency >= 0.99
+end
+local function removido(it)
+    local r = raiz()
+    if r and (it.pos - r.Position).Magnitude <= CFG.DIST_REMOCAO then marcar(it) else descartar(it) end
+end
+local function registrar(d)
+    if not S.vivo or S.itens[d] or S.rej[d] or not ehInter(d) then return end
+    local p = parteDe(d)
+    if not p or not p:IsA("BasePart") or deJog(p) or not nomeBate(p, CFG.KEYWORDS, 3) or nomeBate(p, CFG.IGNORAR, 2) then S.rej[d] = true return end
+    local pai = p.Parent
+    local nome = (pai and pai:IsA("Model")) and pai.Name or p.Name
+    local it = { d = d, p = p, nome = nome, pos = p.Position, t0 = p.Transparency, n = 0, dist = 0 }
+    it.g = criar("BillboardGui", { Size = UDim2.new(0, 120, 0, 34), AlwaysOnTop = true, StudsOffset = Vector3.new(0, 2, 0), Adornee = p }, PAI)
+    it.tl = criar("TextLabel", { Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, TextColor3 = CFG.COR,
+        TextStrokeTransparency = 0.3, TextSize = 13, Font = Enum.Font.GothamBold, Text = nome }, it.g)
+    S.itens[d] = it
+    ligar(d.AncestryChanged, function() if S.vivo and not d.Parent and not it.col and S.itens[d] then removido(it) end end)
+    ligar(p:GetPropertyChangedSignal("Transparency"), function() if S.vivo and not it.col and S.itens[d] and sumiu(it) then marcar(it) end end)
+    if not S.primeiro then
+        atualizarContador()
+        if T.notif and os.clock() - S.nnot > 1 then S.nnot = os.clock() notificar("Boxten achado", nome) end
+    end
+end
+local function varrer()
+    if not S.vivo then return end
+    for i, d in ipairs(workspace:GetDescendants()) do
+        if not S.vivo then return end
+        pcall(registrar, d)
+        if i % 2000 == 0 then task.wait() end
+    end
+    S.primeiro = false atualizarContador()
+end
+
+local function maisProximo(pos, filtro)
+    local melhor, md = nil, math.huge
+    for _, it in pairs(S.itens) do
+        if not it.col and it.p and it.p.Parent and (not filtro or filtro(it)) then
+            local dd = (it.p.Position - pos).Magnitude
+            if dd < md then melhor, md = it, dd end
+        end
+    end
+    return melhor, md
+end
+local fila, filaT = {}, 0
+local function tpProximo()
+    local r = raiz() if not r then return end
+    if #fila == 0 or os.clock() - filaT > 60 then
+        fila = {}
+        for _, it in ipairs(S.ordem) do if not it.col and it.p and it.p.Parent then fila[#fila + 1] = it end end
+    end
+    filaT = os.clock()
+    while #fila > 0 do
+        local it = table.remove(fila, 1)
+        if not it.col and it.p and it.p.Parent then r.CFrame = it.p.CFrame + Vector3.new(0, 3, 0) return end
+    end
+    notificar("Teleporte", "Nenhum Boxten disponivel")
+end
+
+local function aoMudarValor()
+    if os.clock() - S.ult < 1.5 then return end
+    local r = raiz() if not r then return end
+    local it, md = maisProximo(r.Position, nil)
+    if it and md <= CFG.DIST_VALOR then marcar(it) end
+end
+local function vigiar(l)
+    if l:IsA("TextLabel") and not S.vig[l] and l.Text:find("%d+%s*/%s*%d+") then
+        S.vig[l] = true
+        local ant = tonumber(l.Text:match("%d+")) or 0
+        ligar(l:GetPropertyChangedSignal("Text"), function() local n = tonumber(l.Text:match("%d+")) or ant if n > ant then aoMudarValor() end ant = n end)
+    end
+end
+local function vigiarValores()
+    task.spawn(function()
+        local ls = lp:WaitForChild("leaderstats", 10)
+        for _, v in ipairs(ls and ls:GetChildren() or {}) do
+            if v:IsA("IntValue") or v:IsA("NumberValue") then
+                local ant = v.Value
+                ligar(v.Changed, function(n) if n > ant then aoMudarValor() end ant = n end)
+            end
+        end
+        local pg = lp:WaitForChild("PlayerGui", 10)
+        if pg then for _, d in ipairs(pg:GetDescendants()) do vigiar(d) end ligar(pg.DescendantAdded, vigiar) end
+    end)
+end
+
+local function disparar(it, r)
+    local d = it.d
+    if d:IsA("ClickDetector") and F.click then pcall(F.click, d)
+    elseif d:IsA("ProximityPrompt") and F.prompt then pcall(F.prompt, d)
+    elseif d:IsA("TouchTransmitter") and F.touch and r then pcall(function() F.touch(r, it.p, 0) F.touch(r, it.p, 1) end) end
+end
+local function coletarItem(it)
+    local r = raiz() if not r or not it.p or not it.p.Parent then return end
+    it.n += 1 disparar(it, r) task.wait(0.25)
+    if not it.col and sumiu(it) then marcar(it) return end
+    if not CFG.TP_FALLBACK or not raiz() then return end
+    local origem = raiz().CFrame
+    raiz().CFrame = it.p.CFrame + Vector3.new(0, 2, 0) task.wait(0.15)
+    disparar(it, raiz()) task.wait(0.35)
+    if not it.col and sumiu(it) then marcar(it) end
+    if CFG.VOLTAR and raiz() then raiz().CFrame = origem end
+end
+
+local function adorno(it)
+    local pai = it.p.Parent
+    if pai and pai:IsA("Model") and #pai:GetDescendants() <= 80 then return pai end
+    return it.p
+end
+local function atualizarESP()
+    local r = raiz() if not r then return end
+    local lista = {}
+    for _, it in pairs(S.itens) do
+        if not it.col then
+            if not it.d.Parent or not it.p.Parent then removido(it)
+            elseif sumiu(it) then marcar(it)
+            else it.dist = (it.p.Position - r.Position).Magnitude lista[#lista + 1] = it end
+        end
+    end
+    table.sort(lista, function(a, b) return a.dist < b.dist end)
+    S.ordem = lista
+    for i, it in ipairs(lista) do
+        if it.g then it.g.Enabled = T.esp it.tl.Text = it.nome .. "\n" .. math.floor(it.dist) .. "m" end
+        if T.esp and i <= CFG.MAX_HL then
+            if not it.hl and it.p and it.p.Parent then
+                it.hl = criar("Highlight", { FillColor = CFG.COR, OutlineColor = CFG.COR, FillTransparency = 0.6,
+                    DepthMode = Enum.HighlightDepthMode.AlwaysOnTop, Adornee = adorno(it) }, PAI)
+            end
+        elseif it.hl then it.hl:Destroy() it.hl = nil end
+    end
+end
+
+local h0 = hum()
+local orig = { ws = h0 and h0.WalkSpeed or 16, jp = h0 and h0.JumpPower or 50 }
+local voo = {}
+local function pararVoo() for k, o in pairs(voo) do pcall(function() o:Destroy() end) voo[k] = nil end end
+local function restaurarMov() local h = hum() if h then h.WalkSpeed, h.UseJumpPower, h.JumpPower = orig.ws, true, orig.jp end end
+local function restaurarColisao()
+    local c = lp.Character
+    for _, n in ipairs({ "Head", "Torso", "UpperTorso", "LowerTorso", "HumanoidRootPart" }) do
+        local p = c and c:FindFirstChild(n) if p and p:IsA("BasePart") then p.CanCollide = true end
+    end
+end
+local function aplicarNoclip()
+    if not T.noclip then return end
+    local c = lp.Character if not c then return end
+    for _, p in ipairs(c:GetDescendants()) do if p:IsA("BasePart") and p.CanCollide then p.CanCollide = false end end
+end
+local function atualizarMov()
+    local r, h = raiz(), hum() if not h then return end
+    if T.speed then h.WalkSpeed = CFG.SPEED end
+    if T.jump then h.UseJumpPower = true h.JumpPower = CFG.JUMP end
+    if not T.fly or not r then if voo.bv then pararVoo() end return end
+    if not voo.bv or voo.bv.Parent ~= r then
+        pararVoo()
+        voo.bv = criar("BodyVelocity", { MaxForce = Vector3.new(1e5, 1e5, 1e5), Velocity = Vector3.zero }, r)
+        voo.bg = criar("BodyGyro", { MaxTorque = Vector3.new(1e5, 1e5, 1e5), P = 1e4 }, r)
+    end
+    local cam = workspace.CurrentCamera
+    local mv = cam.CFrame:VectorToObjectSpace(h.MoveDirection)
+    local vel = cam.CFrame.LookVector * -mv.Z + cam.CFrame.RightVector * mv.X
+    if UIS:IsKeyDown(Enum.KeyCode.Space) then vel += Vector3.new(0, 1, 0) end
+    if UIS:IsKeyDown(Enum.KeyCode.LeftControl) then vel -= Vector3.new(0, 1, 0) end
+    voo.bv.Velocity = vel * CFG.FLY
+    voo.bg.CFrame = cam.CFrame
+end
+
+local luz = { Brightness = Lighting.Brightness, ClockTime = Lighting.ClockTime, FogEnd = Lighting.FogEnd,
+    GlobalShadows = Lighting.GlobalShadows, Ambient = Lighting.Ambient, OutdoorAmbient = Lighting.OutdoorAmbient }
+local atm = Lighting:FindFirstChildOfClass("Atmosphere")
+local atm0 = atm and { atm.Density, atm.Haze }
+local function restaurarLuz()
+    for k, v in pairs(luz) do pcall(function() Lighting[k] = v end) end
+    if atm and atm0 then atm.Density, atm.Haze = atm0[1], atm0[2] end
+end
+local function aplicarLuz()
+    if T.bright then
+        Lighting.Brightness, Lighting.ClockTime, Lighting.GlobalShadows = 2, 14, false
+        Lighting.Ambient, Lighting.OutdoorAmbient = Color3.fromRGB(200, 200, 200), Color3.fromRGB(200, 200, 200)
+    end
+    if T.neblina then Lighting.FogEnd = 1e9 if atm then atm.Density, atm.Haze = 0, 0 end end
+end
+local function trocarLuz() restaurarLuz() aplicarLuz() end
+
+local function servidor(hop)
+    local cand = {}
+    if hop then
+        pcall(function()
+            local url = ("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100"):format(game.PlaceId)
+            local corpo = F.req and F.req({ Url = url, Method = "GET" }).Body or game:HttpGet(url)
+            for _, s in ipairs(Http:JSONDecode(corpo).data) do
+                if s.id ~= game.JobId and s.playing < s.maxPlayers then cand[#cand + 1] = s.id end
+            end
+        end)
+    end
+    pcall(function()
+        if #cand > 0 then TS:TeleportToPlaceInstance(game.PlaceId, cand[math.random(#cand)], lp)
+        elseif hop or #Players:GetPlayers() <= 1 then TS:Teleport(game.PlaceId, lp)
+        else TS:TeleportToPlaceInstance(game.PlaceId, game.JobId, lp) end
+    end)
+end
+local function listarNomes()
+    local vistos, n = {}, 0
+    for _, d in ipairs(workspace:GetDescendants()) do
+        local p = ehInter(d) and parteDe(d)
+        if p and not vistos[p.Name] then
+            vistos[p.Name], n = true, n + 1
+            if n <= 80 then print("[FTB]", d.ClassName, p:GetFullName(), nomeBate(p, CFG.KEYWORDS, 3)) end
+        end
+    end
+    print("[FTB] nomes unicos interativos:", n)
+end
+
+local gui = criar("ScreenGui", { Name = "FTB_Menu", ResetOnSpawn = false }, PAI)
+local overlay = criar("ScreenGui", { Name = "FTB_Contador", ResetOnSpawn = false }, PAI)
+ui.cont = criar("TextLabel", { Size = UDim2.new(0, 290, 0, 24), Position = UDim2.new(0.5, -145, 0, 40),
+    BackgroundColor3 = Color3.fromRGB(20, 20, 25), BackgroundTransparency = 0.3, BorderSizePixel = 0,
+    TextColor3 = Color3.new(1, 1, 1), TextSize = 13, Font = Enum.Font.GothamBold }, overlay)
+local frame = criar("Frame", { Size = UDim2.new(0, 220, 0, 320), Position = UDim2.new(0, 20, 0.15, 0),
+    BackgroundColor3 = Color3.fromRGB(25, 25, 30), BorderSizePixel = 0 }, gui)
+local barra = criar("TextLabel", { Size = UDim2.new(1, 0, 0, 28), BackgroundColor3 = Color3.fromRGB(40, 40, 50),
+    BorderSizePixel = 0, Text = "  Find The Boxtens", TextXAlignment = Enum.TextXAlignment.Left,
+    TextColor3 = Color3.new(1, 1, 1), TextSize = 13, Font = Enum.Font.GothamBold, Active = true }, frame)
+
+local function tocou(i) return i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch end
+local function mexeu(i) return i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch end
+local arr, ini, pos0 = false, nil, nil
+barra.InputBegan:Connect(function(i) if tocou(i) then arr, ini, pos0 = true, i.Position, frame.Position end end)
+ligar(UIS.InputEnded, function(i) if tocou(i) then arr = false end end)
+ligar(UIS.InputChanged, function(i)
+    if arr and mexeu(i) then
+        local d = i.Position - ini
+        frame.Position = UDim2.new(pos0.X.Scale, pos0.X.Offset + d.X, pos0.Y.Scale, pos0.Y.Offset + d.Y)
+    end
+end)
+
+local pag = criar("ScrollingFrame", { Size = UDim2.new(1, 0, 1, -28), Position = UDim2.new(0, 0, 0, 28), BackgroundTransparency = 1,
+    BorderSizePixel = 0, ScrollBarThickness = 4, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y }, frame)
+criar("UIListLayout", { Padding = UDim.new(0, 5), HorizontalAlignment = Enum.HorizontalAlignment.Center, SortOrder = Enum.SortOrder.LayoutOrder }, pag)
+criar("UIPadding", { PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 8) }, pag)
+
+local ord = 0
+local function botao(texto, fn, cor)
+    ord += 1
+    local b = criar("TextButton", { Size = UDim2.new(1, -16, 0, 28), LayoutOrder = ord,
+        BackgroundColor3 = cor or Color3.fromRGB(70, 70, 80), BorderSizePixel = 0, Text = texto,
+        TextColor3 = Color3.new(1, 1, 1), TextSize = 12, Font = Enum.Font.Gotham }, pag)
+    b.MouseButton1Click:Connect(fn)
+    return b
+end
+local function toggle(texto, chave, aoMudar)
+    local b
+    local function render()
+        b.Text = texto .. ": " .. (T[chave] and "ON" or "OFF")
+        b.BackgroundColor3 = T[chave] and Color3.fromRGB(40, 140, 70) or Color3.fromRGB(70, 70, 80)
+    end
+    b = botao(texto, function() T[chave] = not T[chave] render() if aoMudar then aoMudar(T[chave]) end end)
+    render()
+end
+local function slider(texto, chave, min, max, passo)
+    ord += 1
+    local c = criar("Frame", { Size = UDim2.new(1, -16, 0, 40), BackgroundTransparency = 1, LayoutOrder = ord }, pag)
+    local rot = criar("TextLabel", { Size = UDim2.new(1, 0, 0, 18), BackgroundTransparency = 1,
+        TextColor3 = Color3.new(1, 1, 1), TextSize = 12, Font = Enum.Font.Gotham, TextXAlignment = Enum.TextXAlignment.Left }, c)
+    local trilho = criar("Frame", { Size = UDim2.new(1, -8, 0, 8), Position = UDim2.new(0, 4, 0, 26),
+        BackgroundColor3 = Color3.fromRGB(60, 60, 75), BorderSizePixel = 0, Active = true }, c)
+    local knob = criar("Frame", { Size = UDim2.new(0, 14, 0, 18), AnchorPoint = Vector2.new(0.5, 0.5),
+        BackgroundColor3 = Color3.fromRGB(90, 170, 255), BorderSizePixel = 0 }, trilho)
+    local function mostrar()
+        knob.Position = UDim2.new((CFG[chave] - min) / (max - min), 0, 0.5, 0)
+        rot.Text = texto .. ": " .. tostring(CFG[chave])
+    end
+    local function de(x)
+        local f = math.clamp((x - trilho.AbsolutePosition.X) / math.max(trilho.AbsoluteSize.X, 1), 0, 1)
+        CFG[chave] = tonumber(string.format("%.2f", math.floor((min + (max - min) * f) / passo + 0.5) * passo))
+        mostrar()
+    end
+    local ativo = false
+    trilho.InputBegan:Connect(function(i) if tocou(i) then ativo = true de(i.Position.X) end end)
+    ligar(UIS.InputChanged, function(i) if ativo and mexeu(i) then de(i.Position.X) end end)
+    ligar(UIS.InputEnded, function(i) if tocou(i) then ativo = false end end)
+    mostrar()
+end
+local function descarregar()
+    S.vivo = false
+    for _, c in ipairs(con) do pcall(function() c:Disconnect() end) end
+    con = {}
+    for _, it in pairs(S.itens) do descartar(it) end
+    pararVoo() restaurarMov() restaurarColisao() restaurarLuz()
+    gui:Destroy() overlay:Destroy()
+end
+
+toggle("ESP Boxtens", "esp") toggle("Auto Coletar", "auto") slider("Delay coleta (s)", "DELAY", 0.1, 3, 0.1)
+botao("TP proximo Boxten [T]", tpProximo) toggle("Notificar novos", "notif")
+toggle("Velocidade", "speed", function(on) if not on then restaurarMov() end end) slider("WalkSpeed", "SPEED", 16, 200, 1)
+toggle("Pulo alto", "jump", function(on) if not on then restaurarMov() end end) slider("JumpPower", "JUMP", 50, 300, 5)
+toggle("Pulo infinito", "pulo") toggle("Noclip", "noclip", function(on) if not on then restaurarColisao() end end)
+toggle("Fly", "fly") slider("Velocidade do fly", "FLY", 10, 200, 5)
+toggle("Anti-AFK", "afk") toggle("Fullbright", "bright", trocarLuz) toggle("Sem neblina", "neblina", trocarLuz)
+botao("Listar nomes (F9)", listarNomes) botao("Server hop", function() servidor(true) end)
+botao("Rejoin", function() servidor(false) end) botao("Descarregar", descarregar, Color3.fromRGB(140, 45, 45))
+
+ligar(UIS.InputBegan, function(input, gp)
+    if gp or not S.vivo then return end
+    if input.KeyCode == CFG.TECLA_MENU then gui.Enabled = not gui.Enabled
+    elseif input.KeyCode == CFG.TECLA_TP then tpProximo() end
+end)
+ligar(UIS.JumpRequest, function()
+    if T.pulo and S.vivo then local h = hum() if h then h:ChangeState(Enum.HumanoidStateType.Jumping) end end
+end)
+ligar(lp.Idled, function()
+    if T.afk and S.vivo then pcall(function() VU:CaptureController() VU:ClickButton2(Vector2.new()) end) end
+end)
+ligar(lp.CharacterAdded, function() task.wait(0.25) pararVoo() restaurarColisao() atualizarMov() end)
+ligar(RS.Stepped, function() if S.vivo then aplicarNoclip() end end
